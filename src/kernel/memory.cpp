@@ -448,6 +448,35 @@ namespace {
 // Where a view starts in the mapping. With the offset added in code, the 0xE0000000 view starts at
 // physical 0 like the others, whatever page size the host reports: under Wine on the PS5 the host
 // reports 4 KiB while the real pages are 16 KiB, so the page mask alone would keep the 0x1000.
+// The guest mapping is created reserved (SEC_RESERVE on Windows), so a view page has to be committed
+// before it can be used or protected. A heap whose pages are smaller than the host's commits the whole
+// host pages around a guest commit, with no access: SyncHostPageAccess then gives each the access of
+// its guest pages. Windows reports reserved and committed no-access pages alike, and committing a
+// committed page with no access leaves it as it is, so a host page already in use is never cut off.
+// On POSIX the views are mapped whole and have nothing to commit.
+bool CommitHostPages(u8* start, u8* end) {
+#if REX_PLATFORM_WIN32
+  for (u8* address = start; address < end;) {
+    size_t region_length = 0;
+    rex::memory::PageAccess access = rex::memory::PageAccess::kNoAccess;
+    if (!rex::memory::QueryProtect(address, region_length, access) || region_length == 0) {
+      return false;
+    }
+    const size_t length = std::min(region_length, static_cast<size_t>(end - address));
+    const bool uncommitted = access == rex::memory::PageAccess::kNoAccess;
+    const auto commit = rex::memory::AllocationType::kCommit;
+    if (uncommitted && !rex::memory::AllocFixed(address, length, commit, access)) {
+      return false;
+    }
+    address += length;
+  }
+#else
+  (void)start;
+  (void)end;
+#endif
+  return true;
+}
+
 u64 ViewFileOffset(u64 target_address, u64 page_mask) {
   if (rex::memory::detail::kPhysicalOffsetInCode) {
     return target_address & ~u64{0xFFFF};
@@ -996,6 +1025,15 @@ bool BaseHeap::ReapplyHostPageAccess(void* host_address, bool is_write) {
   return allowed && rex::memory::Protect(page, host_page_size, expected, nullptr);
 }
 
+bool BaseHeap::CommitHostPagesAround(u32 start_page_number, u32 page_count) {
+  const uintptr_t host_page_mask = memory_->system_page_size_ - 1;
+  const auto start = reinterpret_cast<uintptr_t>(TranslateRelative(start_page_number << page_size_shift_));
+  const uintptr_t end = start + (static_cast<uintptr_t>(page_count) << page_size_shift_);
+  const uintptr_t host_start = start & ~host_page_mask;
+  const uintptr_t host_end = (end + host_page_mask) & ~host_page_mask;
+  return CommitHostPages(reinterpret_cast<u8*>(host_start), reinterpret_cast<u8*>(host_end));
+}
+
 bool BaseHeap::SyncHostPageAccess(u32 start_page_number, u32 end_page_number) {
   const u32 host_page_size = memory_->system_page_size_;
   if (page_size_ >= host_page_size || IsRawPhysicalView(*this)) {
@@ -1222,6 +1260,9 @@ bool BaseHeap::AllocFixedLocked(u32 base_address, u32 size, u32 alignment, u32 a
       memory_->ReleaseBudgetPages(title_pages);
       REXSYS_FAIL(false, "BaseHeap::AllocFixed failed to alloc range from host");
     }
+  } else if (!CommitHostPagesAround(start_page_number, page_count)) {
+    memory_->ReleaseBudgetPages(title_pages);
+    REXSYS_FAIL(false, "BaseHeap::AllocFixed failed to commit host pages");
   }
 
   for (u32 page_number = start_page_number; page_number <= end_page_number; ++page_number) {
@@ -1377,6 +1418,9 @@ bool BaseHeap::AllocRangeLocked(u32 low_address, u32 high_address, u32 size, u32
       memory_->ReleaseBudgetPages(title_pages);
       REXSYS_FAIL(false, "BaseHeap::Alloc failed to alloc range from host");
     }
+  } else if (!CommitHostPagesAround(start_page_number, page_count)) {
+    memory_->ReleaseBudgetPages(title_pages);
+    REXSYS_FAIL(false, "BaseHeap::Alloc failed to commit host pages");
   }
 
   for (u32 page_number = start_page_number; page_number <= end_page_number; ++page_number) {

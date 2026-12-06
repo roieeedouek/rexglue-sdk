@@ -353,6 +353,16 @@ class REX_KERNEL_API BaseHeap {
   bool SyncHostPageAccess(u32 start_page_number, u32 end_page_number);
 
   /**
+   * Commits the host pages around a guest commit, for a heap whose pages are smaller than the
+   * host's. Only does something on Windows, where the guest mapping is reserved, not committed.
+   *
+   * @param start_page_number First guest page of the commit.
+   * @param page_count Number of guest pages.
+   * @return True when the host pages are committed.
+   */
+  bool CommitHostPagesAround(u32 start_page_number, u32 page_count);
+
+  /**
    * Takes the memory watch lock for operations that reconcile host page access.
    *
    * @return The held lock, or an empty lock when guest pages are at least host page sized.
