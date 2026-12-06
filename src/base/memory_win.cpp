@@ -11,6 +11,7 @@
 
 #include "platform_win.h"
 
+#include <cstdlib>
 #include <format>
 #include <random>
 #include <string_view>
@@ -26,12 +27,29 @@
 namespace rex {
 namespace memory {
 
+namespace {
+// Under Wine on a host whose pages are larger than 4 KiB (the PS5's are 16 KiB), Windows still
+// reports 4 KiB, and prospero-win names the real size in WINE_HOST_PAGE_SIZE. Write watches have to
+// cover whole host pages, as on an Apple Silicon host: a watch on one 4 KiB page would make every
+// write to its neighbours in the same host page fault.
+size_t HostPageSize(size_t reported) {
+  char text[16] = {};
+  const DWORD length = GetEnvironmentVariableA("WINE_HOST_PAGE_SIZE", text, sizeof(text));
+  if (length == 0 || length >= sizeof(text)) {
+    return reported;
+  }
+  const size_t size = std::strtoul(text, nullptr, 0);
+  const bool usable = size > reported && size <= 0x10000 && (size & (size - 1)) == 0;
+  return usable ? size : reported;
+}
+}  // namespace
+
 size_t GetPageSize() {
   static size_t value = 0;
   if (!value) {
     SYSTEM_INFO si;
     GetSystemInfo(&si);
-    value = si.dwPageSize;
+    value = HostPageSize(si.dwPageSize);
   }
   return value;
 }
