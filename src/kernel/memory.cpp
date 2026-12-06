@@ -227,11 +227,12 @@ bool GuestAddressSpace::Initialize() {
     REXSYS_ERROR("Unable to allocate the kernel pool page table.");
     return false;
   }
-  if ((system_page_size_ > 0x1000) != rex::memory::detail::kPhysicalOffsetInCode) {
+  // A build that adds the offset in code runs on any page size; one that maps it needs 4 KiB pages.
+  if (system_page_size_ > 0x1000 && !rex::memory::detail::kPhysicalOffsetInCode) {
     REXSYS_ERROR(
         "The host page size is 0x{:X}, which does not match how this build applies the 0xE0000000 "
         "view offset. Rebuild with the CMake option REX_PHYSICAL_OFFSET_IN_CODE {}.",
-        system_page_size_, system_page_size_ > 0x1000 ? "ON" : "OFF");
+        system_page_size_, "ON");
     return false;
   }
   rex::memory::RemoveStaleFileMappings(kFileMappingPrefix);
@@ -443,6 +444,18 @@ int GuestAddressSpace::MapViewsMac() {
 }
 #endif  // REX_PLATFORM_MAC
 
+namespace {
+// Where a view starts in the mapping. With the offset added in code, the 0xE0000000 view starts at
+// physical 0 like the others, whatever page size the host reports: under Wine on the PS5 the host
+// reports 4 KiB while the real pages are 16 KiB, so the page mask alone would keep the 0x1000.
+u64 ViewFileOffset(u64 target_address, u64 page_mask) {
+  if (rex::memory::detail::kPhysicalOffsetInCode) {
+    return target_address & ~u64{0xFFFF};
+  }
+  return target_address & page_mask;
+}
+}  // namespace
+
 int GuestAddressSpace::MapViews(u8* mapping_base) {
   REX_ASSERT(rex::CountOf(kViewRanges) == rex::CountOf(views_.all_views));
   u64 page_mask = ~static_cast<u64>(system_page_size_ - 1);
@@ -450,7 +463,7 @@ int GuestAddressSpace::MapViews(u8* mapping_base) {
     views_.all_views[n] = reinterpret_cast<u8*>(rex::memory::MapFileView(
         mapping_, mapping_base + kViewRanges[n].virtual_address_start,
         kViewRanges[n].virtual_address_end - kViewRanges[n].virtual_address_start + 1,
-        rex::memory::PageAccess::kReadWrite, kViewRanges[n].target_address & page_mask));
+        rex::memory::PageAccess::kReadWrite, ViewFileOffset(kViewRanges[n].target_address, page_mask)));
     if (!views_.all_views[n]) {
       UnmapViews();
       return 1;

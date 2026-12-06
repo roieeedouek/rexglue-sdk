@@ -111,7 +111,10 @@
             "name": "win-amd64",
             "displayName": "Windows AMD64",
             "description": "Multi-config build for Windows AMD64 using Clang",
-            "inherits": "win-base"
+            "inherits": "win-base",
+            "cacheVariables": {
+                "REX_PHYSICAL_OFFSET_IN_CODE": "ON"
+            }
         },
         {
             "name": "win-arm64",

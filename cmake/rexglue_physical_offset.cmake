@@ -36,7 +36,12 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND _rex_offset_arm64)
          ${_rex_offset_default}
   )
 else ()
-  set(REX_PHYSICAL_OFFSET_IN_CODE OFF)
+  # A 4 KiB page host can also add the offset in code, for a build that must run where pages are
+  # larger than the host reports: a Windows build under Wine on the PS5 (16 KiB pages) sees 4 KiB.
+  option(REX_PHYSICAL_OFFSET_IN_CODE
+         "Add the 0x1000 offset of the 0xE0000000 view in code, for hosts with pages above 4 KiB"
+         OFF
+  )
 endif ()
 
 if (REX_PHYSICAL_OFFSET_IN_CODE)
